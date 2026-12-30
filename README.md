@@ -1,4 +1,4 @@
-# Crosswind
+# Storm or Sit
 
 Wind, rain, snow and temperature for every NFL game, how each forecast is
 changing, and which players on your Sleeper and ESPN fantasy teams it could
@@ -17,7 +17,7 @@ Use `--port` to change the port.
 - **Sleeper:** enter your username. Sleeper's league data is public.
 - **ESPN, public league:** enter the league ID or paste the league's address, then pick your team.
 - **ESPN, private league:** enter the league ID, then follow the link it gives you
-  in a browser signed in to ESPN. Copy the whole page and paste it back. Crosswind
+  in a browser signed in to ESPN. Copy the whole page and paste it back. Storm or Sit
   never sees your ESPN sign-in. It keeps only rosters, matchups and scoring rules,
   in your browser. Projections, injuries and points come from ESPN's public player
   feed, scored with your league's rules. Paste again when a lineup changes.
@@ -103,7 +103,7 @@ narrow as hours are measured and disappear once a game is over.
 
 The range covers the weather only. How a player does on the day varies far more.
 
-The numbers live in `crosswind/calibration.json`, and the scripts that made them
+The numbers live in `stormorsit/calibration.json`, and the scripts that made them
 are in `calibration/`.
 
 Games under a roof count as unaffected.

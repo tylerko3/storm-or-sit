@@ -5,7 +5,7 @@ import time
 import urllib.error
 import urllib.request
 
-USER_AGENT = "crosswind/1.0"
+USER_AGENT = "storm-or-sit/1.0"
 
 
 class UpstreamError(Exception):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Crosswind: NFL game weather and what it means for your fantasy roster.
+"""Storm or Sit: NFL game weather and what it means for your fantasy roster.
 
 Run `python3 server.py` and open http://localhost:8000. No dependencies.
 """
@@ -14,8 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from crosswind import alerts, fantasy, nfl
-from crosswind.http import UpstreamError
+from stormorsit import alerts, fantasy, nfl
+from stormorsit.http import UpstreamError
 
 STATIC = Path(__file__).resolve().parent / "static"
 FILES = {
@@ -28,7 +28,7 @@ FILES = {
        for name in ("icon-192", "icon-512", "icon-maskable", "icon-apple")},
     "/archivo.woff2": ("archivo.woff2", "font/woff2"),
 }
-COOKIE = "crosswind_espn"
+COOKIE = "crosswind_espn"  # the site's first name, kept so saved sign-ins still work
 # Vercel runs this only while answering a request and keeps no files, so nothing
 # there can watch forecasts or remember alert settings.
 ON_VERCEL = bool(os.environ.get("VERCEL"))
@@ -53,7 +53,7 @@ def required(params, name):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Crosswind"
+    server_version = "StormOrSit"
     protocol_version = "HTTP/1.1"
     timeout = 60
     caching = None
@@ -271,7 +271,7 @@ def main():
     except OSError as error:
         sys.exit(f"Can't listen on port {options.port}: {error.strerror}. Try --port 8001.")
     alerts.start()
-    print(f"Crosswind is running at http://localhost:{options.port}  (Ctrl+C to stop)")
+    print(f"Storm or Sit is running at http://localhost:{options.port}  (Ctrl+C to stop)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -10,8 +10,8 @@ from pathlib import Path
 from unittest import mock
 
 import server
-from crosswind import alerts, fantasy, impact, weather
-from crosswind.http import Cache, UpstreamError
+from stormorsit import alerts, fantasy, impact, weather
+from stormorsit.http import Cache, UpstreamError
 
 CALM = {"temp": 60, "feels": 60, "feelsLow": 58, "feelsHigh": 60, "wind": 4, "windMax": 5, "windFrom": 0,
         "gust": 9, "snow": 0, "rain": 0, "rainShare": 0, "snowShare": 0, "chance": 0, "thunder": False, "measured": 0,
@@ -147,7 +147,7 @@ class AlertsTest(unittest.TestCase):
                  "level": level, "drop": level * 5, "reasons": ["Wind"]} for n, level in self.ratings.items()], [], {"g1"}
 
     def save(self, **changes):
-        return alerts.save({"channel": "ntfy", "target": "crosswind-test", "minLevel": 2,
+        return alerts.save({"channel": "ntfy", "target": "stormorsit-test", "minLevel": 2,
                             "leagues": [{"kind": "sleeper", "leagueId": "1", "userId": "2", "name": "L"}], **changes},
                            {"swid": "{X}", "s2": "secret"})
 
@@ -551,7 +551,7 @@ class ServerTest(unittest.TestCase):
 
     def test_only_pastes_may_be_large(self):
         big = json.dumps({"text": "x" * 1_500_000})
-        with mock.patch("crosswind.nfl.season", return_value=2026):
+        with mock.patch("stormorsit.nfl.season", return_value=2026):
             self.assertEqual(self.call("POST", "/api/espn/paste", big, Content_Type="application/json")[0].status, 400)
         response, _ = self.call("POST", "/api/espn/pasted/roster", json.dumps({"team": "1", "week": 16, "copy": "x"}),
                                 Content_Type="application/json")
@@ -565,7 +565,7 @@ class ServerTest(unittest.TestCase):
 
     def test_vercel_shares_game_weather_and_has_no_alerts(self):
         alert = ("POST", "/api/alerts/status", '{"id": "x"}')
-        with mock.patch("crosswind.nfl.week_view", return_value={"games": []}):
+        with mock.patch("stormorsit.nfl.week_view", return_value={"games": []}):
             response, data = self.call("GET", "/api/week")
             self.assertEqual((response.headers["Cache-Control"], json.loads(data)["alerts"]), ("no-store", True))
             self.assertEqual(self.call(*alert, Content_Type="application/json")[0].status, 200)
@@ -577,10 +577,10 @@ class ServerTest(unittest.TestCase):
                 for path in ("/api/week?week=x", "/api/espn/status"):  # errors and personal answers
                     self.assertEqual(self.call("GET", path)[0].headers["Cache-Control"], "no-store")
                 for found, header in (({}, "no-store"), ({"g": 1}, "s-maxage=1800")):
-                    with mock.patch("crosswind.nfl.trends", return_value=found):
+                    with mock.patch("stormorsit.nfl.trends", return_value=found):
                         self.assertIn(header, self.call("GET", "/api/trends")[0].headers["Cache-Control"])
                 broken = {"games": [{"weather": {"status": "error"}}]}
-                with mock.patch("crosswind.nfl.week_view", return_value=broken):
+                with mock.patch("stormorsit.nfl.week_view", return_value=broken):
                     self.assertEqual(self.call("GET", "/api/week")[0].headers["Cache-Control"], "no-store")
                 connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=5)
                 kept = []
@@ -595,7 +595,7 @@ class ServerTest(unittest.TestCase):
     def test_espn_sign_in_round_trip(self):
         body = json.dumps({"swid": "abcdef01-2345-6789-abcd-ef0123456789", "s2": "B" * 40})
         with mock.patch.object(fantasy, "espn_my_leagues", return_value=[]), \
-             mock.patch("crosswind.nfl.season", return_value=2026):
+             mock.patch("stormorsit.nfl.season", return_value=2026):
             response, data = self.call("POST", "/api/espn/login", body, Content_Type="application/json")
         old, cookie = response.headers.get_all("Set-Cookie")
         self.assertIn("Path=/api/espn; Max-Age=0", old)

@@ -19,7 +19,7 @@ from pathlib import Path
 from .http import UpstreamError, cache, get_json
 
 # Vercel only allows writing to the temporary folder.
-CACHE_DIR = (Path(tempfile.gettempdir()) / "crosswind" if os.environ.get("VERCEL")
+CACHE_DIR = (Path(tempfile.gettempdir()) / "stormorsit" if os.environ.get("VERCEL")
              else Path(__file__).resolve().parent.parent / ".cache")
 
 TEAM_IDS = {

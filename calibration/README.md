@@ -1,6 +1,6 @@
 # Refitting the model
 
-These scripts produced `crosswind/calibration.json`. The site doesn't need them;
+These scripts produced `stormorsit/calibration.json`. The site doesn't need them;
 rerun them between seasons to learn from new games. They need `numpy`, and take
 about 15 minutes, mostly downloads.
 
@@ -18,4 +18,4 @@ From an empty working folder, with these scripts in a subfolder called `code`:
     python3 code/range.py       # likely ranges; writes calibration_range.json, the final file
 
 Seasons are written into the scripts, so update those years when adding one.
-Copy `calibration_range.json` over `crosswind/calibration.json` when done.
+Copy `calibration_range.json` over `stormorsit/calibration.json` when done.

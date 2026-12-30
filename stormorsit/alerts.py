@@ -151,7 +151,7 @@ def forget_espn(key):
 def send_test(key):
     with _lock:
         subscription = _find(_load(), key)
-    _send(subscription, "Crosswind test", "Alerts are working. You'll hear from us if a starter's weather gets worse.")
+    _send(subscription, "Storm or Sit test", "Alerts are working. You'll hear from us if a starter's weather gets worse.")
     return {}
 
 

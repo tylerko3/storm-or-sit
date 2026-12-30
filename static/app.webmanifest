@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Crosswind: NFL game weather",
-  "short_name": "Crosswind",
+  "name": "Storm or Sit: NFL game weather",
+  "short_name": "Storm or Sit",
   "description": "Wind, rain and snow for every NFL game, and which of your fantasy players it could affect.",
   "start_url": "/",
   "scope": "/",

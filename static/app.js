@@ -29,7 +29,7 @@ async function api(path, params = {}, body) {
     response = await fetch(`/api/${path}${query.size ? `?${query}` : ""}`, options);
     data = await response.json();
   } catch {
-    throw new ApiError("Can't reach the Crosswind server. Check that it's still running.");
+    throw new ApiError("Can't reach the Storm or Sit server. Check that it's still running.");
   }
   if (!response.ok) throw new ApiError(data.error, data.code);
   return data;
@@ -37,7 +37,7 @@ async function api(path, params = {}, body) {
 
 // --- State -----------------------------------------------------------------
 
-const STORE = "crosswind.leagues";
+const STORE = "crosswind.leagues"; // the site's first name, kept so saved leagues still load
 const state = {
   view: "games", week: null, data: null, error: null, trends: {},
   gameFilter: "all", playerFilter: "all",
@@ -828,7 +828,7 @@ $("#espn-logout").addEventListener("click", async () => {
 
 // --- Alerts dialog -----------------------------------------------------------
 
-const ALERT_STORE = "crosswind.alerts";
+const ALERT_STORE = "crosswind.alerts"; // see STORE
 const alertsDialog = $("#alerts");
 let alertStatus = { on: false };
 
@@ -843,7 +843,7 @@ function alertId(value) {
 
 function newTopic() {
   const bytes = crypto.getRandomValues(new Uint8Array(12));
-  return `crosswind-${[...bytes].map((b) => b.toString(36).padStart(2, "0")).join("")}`;
+  return `stormorsit-${[...bytes].map((b) => b.toString(36).padStart(2, "0")).join("")}`;
 }
 
 function showChannel() {
