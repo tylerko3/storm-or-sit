@@ -195,14 +195,32 @@ def _sleeper_team(data, roster):
     return {"team": name or f"Team {roster['roster_id']}", "players": players}
 
 
-def sleeper_roster(league_id, user_id, week, opponent=True):
+def _renewed(league_id, user_id, season):
+    """The id a Sleeper league has this season. Sleeper starts a new league
+    each year, linked to the one before."""
+    if not league_id.isdigit():
+        raise FantasyError("Invalid Sleeper league.", 400)
+    old = cache.get(("sleeper", f"league/{league_id}"), 60, lambda: _sleeper(f"league/{league_id}"))
+    for year in range(int((old or {}).get("season") or season) + 1, season + 1):
+        path = f"user/{urllib.parse.quote(user_id, safe='')}/leagues/nfl/{year}"
+        leagues = cache.get(("sleeper", path), 5 * 60, lambda: _sleeper(path)) or []
+        league_id = next((l["league_id"] for l in leagues if l.get("previous_league_id") == league_id), None)
+        if not league_id:
+            raise FantasyError(f"This league hasn't been renewed on Sleeper for {season}, or you're not in it. "
+                               "If it moved to a new league, add your account again.")
+    return league_id
+
+
+def sleeper_roster(league_id, user_id, week, season=None, opponent=True):
+    if season:
+        league_id = _renewed(league_id, user_id, season)
     data = _sleeper_league(league_id, week)
     rosters = data["rosters"] or []
     roster = next((r for r in rosters
                    if r.get("owner_id") == user_id or user_id in (r.get("co_owners") or [])), None)
     if not roster:
         raise FantasyError("You don't have a team in this Sleeper league.")
-    result = {"league": data["league"]["name"], **_sleeper_team(data, roster), "opponent": None}
+    result = {"league": data["league"]["name"], "leagueId": league_id, **_sleeper_team(data, roster), "opponent": None}
     if opponent:
         pairing = {m["roster_id"]: m.get("matchup_id") for m in data.get("matchups") or []}
         mine = pairing.get(roster["roster_id"])

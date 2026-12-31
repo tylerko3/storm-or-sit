@@ -172,7 +172,7 @@ def _ratings(subscription):
     for league in subscription["leagues"]:
         try:
             if league["kind"] == "sleeper":
-                roster = fantasy.sleeper_roster(league["leagueId"], league["userId"], week, opponent=False)
+                roster = fantasy.sleeper_roster(league["leagueId"], league["userId"], week, view["season"], opponent=False)
             elif league.get("copy"):
                 roster = fantasy.pasted_roster(league["copy"], league["teamId"], view["season"], week, opponent=False)
             else:

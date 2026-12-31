@@ -127,8 +127,25 @@ game day and 3.1 mph five days out.
 Once a US game starts, readings from the nearest airport replace the forecast.
 They come from the Iowa Environmental Mesonet, or from the National Weather Service's
 aviation feed when that has none. If both fail, the page says the numbers are an
-estimate. Forecasts reach about two weeks
-ahead, and forecast changes are available for the five days before kickoff.
+estimate. Forecasts reach about two weeks ahead, and forecast changes are available
+for the five days before kickoff.
+
+Games without a set time have no forecast until they get one. They're listed under
+TBD unless the day is certain, as it is for playoff spots before the teams are known.
+
+## New seasons
+
+Seasons, weeks and playoff rounds come from ESPN's calendar, so a new season needs no
+changes. Sleeper leagues follow their renewal to the new year. ESPN leagues keep their
+number, and pasted ones ask to be pasted again.
+
+A few things are worth a look each summer:
+
+- **New stadiums** are placed by city, and use the airport of a listed stadium within
+  15 miles. ESPN says only whether they're indoor, so add retractable roofs, and exact
+  spots, to `stormorsit/stadiums.py`.
+- **The calibration** was learned from past seasons. `calibration/` has the scripts to
+  check it against the latest one.
 
 ## Hosting it on Vercel
 

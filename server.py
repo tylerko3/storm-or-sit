@@ -33,6 +33,7 @@ COOKIE = "crosswind_espn"  # the site's first name, kept so saved sign-ins still
 # Vercel runs this only while answering a request and keeps no files, so nothing
 # there can watch forecasts or remember alert settings.
 ON_VERCEL = bool(os.environ.get("VERCEL"))
+MAX_WEEK = 25  # more than any season has, in case the NFL adds weeks
 MAX_BODY = 1_000_000
 MAX_PASTE = 12_000_000  # a whole ESPN league page
 
@@ -62,17 +63,19 @@ class Handler(BaseHTTPRequestHandler):
     # --- API ---
 
     def api_week(self, q):
-        view = nfl.week_view(number(q, "type", 1, 4), number(q, "week", 1, 25))
+        view = nfl.week_view(number(q, "type", 1, 4), number(q, "week", 1, MAX_WEEK))
         games = view["games"]
         if all(g["weather"]["status"] != "error" for g in games):
             # A finished week never changes, but its weather archive takes a few days to settle.
-            settled = games and all(g["state"] == "post" and not g["weather"].get("unmeasured")
-                                    and time.time() - g["kickoff"] > 10 * 86400 for g in games)
+            # The address has to name the season, or next year would get this year's copy.
+            settled = games and number(q, "season", 2000, 2999) == view["season"] and all(
+                g["state"] == "post" and not g["weather"].get("unmeasured")
+                and time.time() - g["kickoff"] > 10 * 86400 for g in games)
             self.share(30 * 86400, 0) if settled else self.share(60, 240)
         return {**view, "alerts": not ON_VERCEL}
 
     def api_trends(self, q):
-        changes = nfl.trends(number(q, "type", 1, 4), number(q, "week", 1, 25))
+        changes = nfl.trends(number(q, "type", 1, 4), number(q, "week", 1, MAX_WEEK))
         if changes:  # also empty when the slow feed behind it fails
             self.share(1800, 3600)
         return changes
@@ -88,7 +91,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_sleeper_roster(self, q):
         return fantasy.sleeper_roster(
-            required(q, "league"), required(q, "user"), number(q, "week", 1, 18))
+            required(q, "league"), required(q, "user"), number(q, "week", 1, MAX_WEEK), nfl.season())
 
     def api_sleeper_waivers(self, q):
         return fantasy.sleeper_waivers(required(q, "league"), self.week(q))
@@ -99,7 +102,7 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def week(q):
         required(q, "week")
-        return number(q, "week", 1, 18)
+        return number(q, "week", 1, MAX_WEEK)
 
     def api_espn_status(self, q):
         auth = self.espn_auth()
@@ -112,14 +115,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_espn_roster(self, q):
         return fantasy.espn_roster(required(q, "league"), required(q, "team"), nfl.season(),
-                                   number(q, "week", 1, 18), self.espn_auth())
+                                   number(q, "week", 1, MAX_WEEK), self.espn_auth())
 
     def post_espn_paste(self, body):
         return fantasy.espn_paste(required(body, "text"), nfl.season(), body.get("league"))
 
     def post_espn_pasted_roster(self, body):
         return fantasy.pasted_roster(body.get("copy"), required(body, "team"), nfl.season(),
-                                     number(body, "week", 1, 18))
+                                     number(body, "week", 1, MAX_WEEK))
 
     def post_espn_pasted_waivers(self, body):
         return fantasy.pasted_waivers(body.get("copy"), nfl.season(), self.week(body))

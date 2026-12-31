@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 import server
-from stormorsit import alerts, fantasy, impact, weather
+from stormorsit import alerts, fantasy, impact, nfl, weather
 from stormorsit.http import Cache, UpstreamError
 
 CALM = {"temp": 60, "feels": 60, "feelsLow": 58, "feelsHigh": 60, "wind": 4, "windMax": 5, "windFrom": 0,
@@ -357,6 +357,78 @@ class WeatherTest(unittest.TestCase):
         self.assertEqual(series[0]["precipitation_icon_seamless"], [1])
 
 
+class ScheduleTest(unittest.TestCase):
+    """Games without a set time, which ESPN lists at midnight Eastern."""
+
+    def view(self, season_type, *events):
+        def event(n, date, home=-1, away=-2, note="", timed=False):
+            return {"id": str(n), "date": date, "status": {"type": {"state": "pre", "shortDetail": "TBD"}},
+                    "competitions": [{"timeValid": timed, "notes": [{"headline": note}],
+                                      "venue": {"id": "3798"} if home > 0 else {},
+                                      "competitors": [{"homeAway": "home", "team": {"id": str(home)}},
+                                                      {"homeAway": "away", "team": {"id": str(away)}}]}]}
+        board = {"events": [event(n, *e) if isinstance(e, tuple) else event(n, **e) for n, e in enumerate(events)]}
+        picked = (board, 2026, [], {"type": season_type, "week": 1}, {})
+        with mock.patch.object(nfl, "_pick_week", return_value=picked), \
+             mock.patch.object(weather, "for_games", return_value={}) as asked:
+            games = nfl.week_view(season_type, 1)["games"]
+        return games, [g[0] for g in asked.call_args[0][0]]
+
+    def test_empty_playoff_spots_keep_their_eastern_day(self):
+        games, asked = self.view(3, ("2027-01-18T05:00Z",), ("2027-01-16T05:00Z",), ("2027-01-17T05:00Z",))
+        self.assertEqual([g["day"] for g in games], ["2027-01-16", "2027-01-17", "2027-01-18"])
+        self.assertEqual({g["weather"]["status"] for g in games}, {"tbd"})
+        self.assertEqual(asked, [])
+
+    def test_playoff_day_is_not_assumed_once_a_team_is_known(self):
+        games, _ = self.view(3, ("2027-01-23T05:00Z", 9), ("2027-01-24T05:00Z",))
+        self.assertEqual([(g.get("day"), g.get("days")) for g in games],
+                         [("2027-01-24", None), (None, ["2027-01-23", "2027-01-24"])])
+        games, _ = self.view(3, ("2027-01-31T05:00Z", 9), ("2027-01-31T05:00Z",))
+        self.assertEqual([g["day"] for g in games], ["2027-01-31"] * 2)
+
+    def test_regular_season_placeholder_day_is_never_used(self):
+        games, asked = self.view(2, ("2027-01-10T05:00Z", 9, 8, "Flex Game: 1/9 or 1/10"), ("2027-01-10T05:00Z", 9, 8),
+                                 ("2027-01-10T18:00Z", 9, 8, "", True), ("2026-12-31T05:00Z", 9, 8, "Flex Game: 12/31 or 1/2"))
+        self.assertEqual([(g["timeTbd"], g.get("day"), g.get("days")) for g in games],
+                         [(False, None, None), (True, None, ["2026-12-31", "2027-01-02"]),
+                          (True, None, ["2027-01-09", "2027-01-10"]), (True, None, [])])
+        self.assertEqual(asked, ["2"])  # only the game with a real kickoff gets a forecast
+
+
+    def test_a_round_all_on_one_day_is_not_filled_in(self):
+        games, _ = self.view(3, *[("2028-01-16T05:00Z",)] * 6)
+        self.assertEqual([(g.get("day"), g["days"]) for g in games], [(None, [])] * 6)
+
+    def test_the_default_week_follows_the_calendar(self):
+        def entry(value, start):
+            return {"label": f"Week {value}", "value": str(value), "startDate": start}
+        listed = {"year": 2027}
+        calendar = [{"value": "2", "entries": [entry(n, f"2027-09-{n + 5:02}T07:00Z") for n in range(1, 20)]},
+                    {"value": "3", "entries": [entry(1, "2028-01-19T08:00Z"), {**entry(4, "2028-02-02T08:00Z"), "label": "Pro Bowl"},
+                                               entry(5, "2028-02-09T08:00Z")]}]
+        summer, spring = 1814000000, 1835000000  # June 2027 and February 2028
+        for season_type, week, now, expected in (
+                (1, 2, summer, (2, 1)), (4, 1, summer, (2, 1)), (None, None, summer, (2, 1)), (2, 19, spring, (2, 19)),
+                (3, 4, spring, (3, 5)), (4, 1, spring, (3, 5)), (None, None, spring, (3, 5))):
+            board = {"leagues": [{"calendar": calendar, "season": listed}], "events": []}
+            if season_type:
+                board.update(season={"type": season_type, "year": 2027}, week={"number": week})
+            with mock.patch.object(nfl, "_scoreboard", return_value=board), mock.patch.object(nfl.time, "time", return_value=now):
+                _, year, _, chosen, _ = nfl._pick_week(None, None)
+            self.assertEqual((year, chosen["type"], chosen["week"]), (2027, *expected))
+
+    def test_new_stadiums_are_placed_in_the_right_state(self):
+        towns = [{"country": "United States", "admin1": state, "latitude": lat, "longitude": lon}
+                 for state, lat, lon in (("Louisiana", 30.5, -90.46), ("Indiana", 41.58, -87.5))]
+        with mock.patch.object(nfl, "get_json", return_value={"results": towns}), mock.patch.object(nfl, "cache", Cache()):
+            self.assertEqual(nfl._geocode("Hammond", "IN", "USA"), (41.58, -87.5))
+            self.assertIsNone(nfl._geocode("Hammond", "WI", "USA"))
+        self.assertEqual(nfl._airport("99999", 38.89, -76.97), "DCA")  # near the stadium it would replace
+        self.assertIsNone(nfl._airport("99999", 41.58, -90.5))
+        self.assertIsNone(nfl._airport("9119", -37.82, 144.98))
+
+
 class FantasyTest(unittest.TestCase):
     def sleeper(self, week, matchups, call=None):
         data = {
@@ -386,6 +458,16 @@ class FantasyTest(unittest.TestCase):
         self.assertEqual([(p["id"], p["slot"], p["starter"]) for p in result["players"]],
                          [("a", "QB", True), ("b", "SFLX", True), ("WAS", "D/ST", True), ("c", "IR", False)])
         self.assertEqual([p["teamId"] for p in result["players"]], [2, 12, 28, None])
+
+    def test_sleeper_leagues_follow_their_renewal(self):
+        replies = {"league/1": {"season": "2025"}, "league/3": {"season": "2027"},
+                   "user/9/leagues/nfl/2026": [{"league_id": "5", "previous_league_id": None}, {"league_id": "2", "previous_league_id": "1"}],
+                   "user/9/leagues/nfl/2027": [{"league_id": "3", "previous_league_id": "2"}], "user/9/leagues/nfl/2028": None}
+        with mock.patch.object(fantasy, "_sleeper", replies.get), mock.patch.object(fantasy, "cache", Cache()):
+            self.assertEqual([fantasy._renewed("1", "9", y) for y in (2025, 2026, 2027)], ["1", "2", "3"])
+            self.assertEqual(fantasy._renewed("3", "9", 2026), "3")
+            with self.assertRaisesRegex(fantasy.FantasyError, "2028"):
+                fantasy._renewed("1", "9", 2028)
 
     def test_sleeper_falls_back_to_the_roster_and_keeps_slots_past_a_gap(self):
         for week, matchups in ((3, []), (3, None), (None, None)):
@@ -616,8 +698,11 @@ class ServerTest(unittest.TestCase):
                 for change, header in (({}, "s-maxage=2592000"), ({"state": "in"}, "s-maxage=60"),
                                        ({"kickoff": time.time() - 86400}, "s-maxage=60"),
                                        ({"weather": {"status": "ok", "unmeasured": True}}, "s-maxage=60")):
-                    with mock.patch("stormorsit.nfl.week_view", return_value={"games": [{**old, **change}, old]}):
-                        self.assertIn(header, self.call("GET", "/api/week")[0].headers["Cache-Control"])
+                    with mock.patch("stormorsit.nfl.week_view", return_value={"season": 2026, "games": [{**old, **change}, old]}):
+                        self.assertIn(header, self.call("GET", "/api/week?season=2026")[0].headers["Cache-Control"])
+                with mock.patch("stormorsit.nfl.week_view", return_value={"season": 2027, "games": [old]}):
+                    for path in ("/api/week", "/api/week?season=2026"):  # next year must not get this copy
+                        self.assertIn("s-maxage=60", self.call("GET", path)[0].headers["Cache-Control"])
                 broken = {"games": [{"weather": {"status": "error"}}]}
                 with mock.patch("stormorsit.nfl.week_view", return_value=broken):
                     self.assertEqual(self.call("GET", "/api/week")[0].headers["Cache-Control"], "no-store")

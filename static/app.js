@@ -86,7 +86,7 @@ function restoreWeek() {
     kept.set(weekKey(data.selected), { data, trends, rosters: state.rosters });
   } catch { // damaged, or saved by a different version of the site
     Object.assign(state, { data: null, trends: {}, rosters: new Map() });
-    [weeks, currentWeek, newest] = [[], null, 0];
+    [weeks, currentWeek, newest, season] = [[], null, 0, null];
     try { localStorage.removeItem(LAST); } catch { /* storage is off */ }
   }
 }
@@ -120,6 +120,8 @@ function addLeagues(leagues) {
 
 const formatter = (options) => new Intl.DateTimeFormat(undefined, options);
 const dayFormat = formatter({ weekday: "long", month: "long", day: "numeric" });
+const setDayFormat = formatter({ weekday: "long", month: "long", day: "numeric", timeZone: "UTC" }); // for dates without a time
+const setDayShort = formatter({ weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 const timeFormat = formatter({ hour: "numeric", minute: "2-digit", timeZoneName: "short" });
 const shortFormat = formatter({ weekday: "short", hour: "numeric", minute: "2-digit" });
 const hourFormat = formatter({ hour: "numeric" });
@@ -169,6 +171,7 @@ function precipText(s) {
 function conditions(game) {
   const { status, summary: s } = game.weather;
   if (status === "indoor") return h("p", { class: "note" }, "Indoor stadium. Weather won't be a factor.");
+  if (status === "tbd") return h("p", { class: "note" }, "The forecast will show once the kickoff time is set.");
   if (status === "too_far") return h("p", { class: "note" }, "Forecasts open about two weeks before kickoff.");
   if (status !== "ok") return h("p", { class: "note" }, "Weather isn't available for this game right now.");
 
@@ -281,6 +284,14 @@ function hourTable(game) {
       row("Temp", (x) => `${Math.round(x.temp)}°`)));
 }
 
+/** When a game without a set time will be played, as far as anyone knows. */
+function tbdText({ day, days = [] }) {
+  if (day) return "Time TBD";
+  if (!days.length) return "Day and time TBD";
+  const options = days.map((d) => setDayShort.format(new Date(d)));
+  return `${new Intl.ListFormat("en", { type: "disjunction" }).format(options)}, time TBD`;
+}
+
 function gameCard(game) {
   const side = (team) => {
     const swatch = h("i");
@@ -288,7 +299,7 @@ function gameCard(game) {
     return h("div", { class: "side" }, swatch, h("span", {}, team.name), team.score != null && h("b", {}, team.score));
   };
   const when = game.called || game.state !== "pre" ? game.status
-    : game.timeTbd ? "Time to be announced" : timeFormat.format(date(game.kickoff));
+    : game.timeTbd ? tbdText(game) : timeFormat.format(date(game.kickoff));
   return h("article", { class: "game", "aria-label": `${game.away.name} at ${game.home.name}` },
     h("div", {}, side(game.away), side(game.home),
       h("p", { class: "meta" }, when, h("br"), game.venue, h("br"), game.city)),
@@ -298,7 +309,7 @@ function gameCard(game) {
 const GAME_FILTERS = {
   all: ["All games", () => true],
   impact: ["Affected", (g) => g.impact.level > 0],
-  outdoor: ["Outdoor", (g) => g.roof === "open"],
+  outdoor: ["Outdoor", (g) => g.roof === "open" && g.home.id > 0], // no teams, no stadium yet
 };
 
 function segments(options, current, label, choose, prefix = "") {
@@ -318,11 +329,13 @@ function gamesView() {
   const affected = games.filter((g) => g.impact.level > 0).length;
   const serious = games.filter((g) => g.impact.level > 1).length;
   const known = games.filter((g) => ["ok", "indoor"].includes(g.weather.status)).length;
+  const waiting = games.filter((g) => g.timeTbd).length;
   let summary = `${affected} of ${plural(games.length, "game")} could be affected by weather`;
   if (serious) summary += `, ${serious} at a moderate or high level`;
   if (!games.length) summary = "No games are scheduled yet.";
+  else if (waiting === games.length) summary = "Kickoff times aren't set yet, so there are no forecasts.";
   else if (!known) summary = "Forecasts aren't available for these games yet.";
-  else summary += ".";
+  else summary += waiting ? `. ${plural(waiting, "game")} still ${waiting === 1 ? "needs" : "need"} a kickoff time.` : ".";
 
   const shown = games.filter(GAME_FILTERS[state.gameFilter][1]);
   const parts = [h("div", { class: "intro" },
@@ -331,7 +344,8 @@ function gamesView() {
 
   let day = "";
   for (const game of shown) {
-    const label = dayFormat.format(date(game.kickoff));
+    const label = !game.timeTbd ? dayFormat.format(date(game.kickoff))
+      : game.day ? setDayFormat.format(new Date(game.day)) : "TBD";
     if (label !== day) parts.push(h("h2", { class: "day" }, (day = label)));
     parts.push(gameCard(game));
   }
@@ -359,6 +373,7 @@ function verdict({ player, game, impact }) {
   const { status, summary } = game.weather;
   if (game.called) return plain(game.status);
   if (status === "indoor") return plain("Indoors");
+  if (status === "tbd") return plain("Forecast shows once the time is set");
   if (status === "too_far") return plain("No forecast yet");
   if (status !== "ok") return plain("Weather unavailable");
   if (game.roof === "retractable") {
@@ -401,7 +416,8 @@ function matchupCell({ player, game }) {
   const home = game.home.id === player.teamId;
   return h("div", {}, `${home ? "vs" : "at"} ${(home ? game.away : game.home).abbr}`,
     h("small", {}, game.state === "pre" && !game.called && !game.timeTbd
-      ? shortFormat.format(date(game.kickoff)) : game.status));
+      ? shortFormat.format(date(game.kickoff))
+      : game.timeTbd && game.day ? `${setDayShort.format(new Date(game.day))}, TBD` : game.status));
 }
 
 function playerRow(entry) {
@@ -425,6 +441,7 @@ function evaluate(team) {
   return {
     everyone,
     hurt: starters.filter((e) => e.impact.level > 0 && e.game.state !== "post" && !e.game.called),
+    waiting: starters.some((e) => e.game?.weather.status === "tbd"),
     total: starters.reduce((sum, e) => sum + expected(e), 0),
     projected: starters.some((e) => e.player.proj != null),
     finished: starters.length > 0 && starters.every((e) => !e.game || e.game.state === "post"),
@@ -438,7 +455,7 @@ function matchupSummary(roster) {
     h("span", { class: "who" }, label),
     (team.projected || team.finished) && h("strong", {}, points(team.total), h("span", {}, team.finished ? " final" : " projected")),
     h("small", {}, team.finished ? "All games finished" : team.hurt.length
-      ? `${plural(team.hurt.length, "starter")} could be hurt by weather` : "No starters hurt by weather"));
+      ? `${plural(team.hurt.length, "starter")} could be hurt by weather` : team.waiting ? "Some kickoff times aren't set, so no forecast yet" : "No starters hurt by weather"));
   return h("div", { class: "matchup" }, side(roster.team, mine),
     theirs ? side(roster.opponent.team, theirs)
       : state.data.selected.type === 2 && h("div", {}, h("span", { class: "note" }, "No opponent this week")));
@@ -568,17 +585,20 @@ function rosterView() {
   const hit = new Set();
   let ready = 0;
   let finished = true;
+  let waiting = false;
   for (const league of state.leagues) {
     const roster = state.rosters.get(leagueKey(league));
     if (!roster?.data) continue;
     ready += 1;
     const team = evaluate(roster.data);
     finished &&= team.finished;
+    waiting ||= team.waiting;
     for (const { player } of team.hurt) hit.add(`${player.name}|${player.nfl}`);
   }
   const note = !ready ? "Loading your teams."
     : finished ? "All of your starters' games are finished."
     : hit.size ? `Weather could hurt ${plural(hit.size, "starter")} across ${plural(ready, "team")}.`
+      : waiting ? "Some of your starters' kickoff times aren't set, so there's no forecast for them yet."
       : `None of your starters look hurt by weather across ${plural(ready, "team")}.`;
   const failed = [...state.rosters.values()].some((r) => r.loading) ? false : !ready;
   return [
@@ -627,18 +647,17 @@ function render() {
 let weeks = [];
 let currentWeek = null;
 let newest = 0;
+let season = null;
 
 function renderWeeks() {
   // Finished weeks can come from a saved copy, so the newest answer decides which week is now.
-  if (state.data?.updated >= newest) ({ weeks, current: currentWeek, updated: newest } = state.data);
+  if (state.data?.updated >= newest) ({ weeks, current: currentWeek, updated: newest, season } = state.data);
   const select = $("#week");
   const shown = state.week ?? state.data?.selected;
   const value = shown ? weekKey(shown) : "";
-  if (select.options.length !== weeks.length) {
-    select.replaceChildren(...weeks.map((w) => {
-      const now = w.type === currentWeek.type && w.week === currentWeek.week;
-      return h("option", { value: `${w.type}-${w.week}` }, now ? `${w.label} (now)` : w.label);
-    }));
+  const labels = weeks.map((w) => (weekKey(w) === weekKey(currentWeek) ? `${w.label} (now)` : w.label));
+  if (labels.join() !== [...select.options].map((o) => o.text).join()) {
+    select.replaceChildren(...weeks.map((w, i) => h("option", { value: weekKey(w) }, labels[i])));
   }
   select.value = value;
   $("#prev").disabled = select.selectedIndex <= 0;
@@ -658,7 +677,7 @@ async function loadWeek() {
   state.failed = false;
   render();
   try {
-    const data = await api("week", state.week ?? {});
+    const data = await api("week", state.week ? { ...state.week, season } : {});
     if (id !== request) return;
     if (state.data && weekKey(state.data.selected) !== weekKey(data.selected)) { // a new week began
       Object.assign(state, { trends: {}, rosters: new Map() });
@@ -679,7 +698,7 @@ async function loadWeek() {
 /** Forecast changes come from a slower feed, so they fill in after the games. */
 async function loadTrends(id) {
   const now = Date.now() / 1000;
-  if (!state.data.games.some((g) => g.roof === "open" && g.state === "pre" && g.kickoff - now < 7 * 86400)) return;
+  if (!state.data.games.some((g) => g.roof === "open" && g.state === "pre" && !g.timeTbd && g.kickoff - now < 7 * 86400)) return;
   try {
     const trends = await api("trends", state.data.selected);
     if (id !== request) return;
@@ -687,6 +706,21 @@ async function loadTrends(id) {
     keepWeek();
     if (state.view === "games") render();
   } catch { /* the games are complete without them */ }
+}
+
+/** Follows a Sleeper league to its new id for a new season. False if that one
+ *  was already added. */
+function renewLeague(league, { leagueId, league: name }) {
+  state.rosters.delete(leagueKey(league));
+  const next = { ...league, leagueId };
+  const added = state.leagues.some((l) => leagueKey(l) === leagueKey(next));
+  if (added) state.leagues = state.leagues.filter((l) => l !== league);
+  else Object.assign(league, { leagueId, name });
+  saveLeagues();
+  renderLinked();
+  render();
+  syncAlerts();
+  return !added;
 }
 
 async function loadRosters() {
@@ -708,6 +742,7 @@ async function loadRosters() {
       result = { error, data: state.rosters.get(leagueKey(l))?.data };
     }
     if (id !== request) return; // the week changed meanwhile
+    if (l.kind === "sleeper" && result.data && result.data.leagueId !== l.leagueId && !renewLeague(l, result.data)) return;
     state.rosters.set(leagueKey(l), result);
     keepWeek();
     if (state.view === "roster") render();
