@@ -40,6 +40,7 @@ async function api(path, params = {}, body) {
 const STORE = "crosswind.leagues"; // the site's first name, kept so saved leagues still load
 const state = {
   view: "games", week: null, data: null, error: null, trends: {},
+  failed: false, // the last update failed, so what's shown is older
   gameFilter: "all", playerFilter: "all",
   leagues: loadLeagues(), rosters: new Map(), waivers: new Map(),
   tabs: new Map(), // league key -> "mine", "opponent" or "waivers"
@@ -58,11 +59,46 @@ function saveLeagues() {
 }
 const leagueKey = (l) => `${l.kind}:${l.leagueId}:${l.teamId ?? l.userId}`;
 
+// Weeks already loaded stay on screen while they update. The current one is
+// also saved in this browser, so the next visit doesn't start empty.
+const LAST = "stormorsit.last";
+const KEEP_MS = 2 * 86400 * 1000;
+const kept = new Map(); // week -> { data, trends, rosters }
+const weekKey = (w) => `${w.type}-${w.week}`;
+
+function keepWeek() {
+  const { data, trends } = state;
+  if (!data) return;
+  const keys = new Set(state.leagues.map(leagueKey));
+  const rosters = new Map([...state.rosters].filter(([key, r]) => r.data && keys.has(key)).map(([key, r]) => [key, { data: r.data }]));
+  kept.set(weekKey(data.selected), { data, trends, rosters });
+  if (weekKey(data.selected) !== weekKey(data.current)) return;
+  try { localStorage.setItem(LAST, JSON.stringify({ data, trends, rosters: [...rosters] })); } catch { /* storage is off or full */ }
+}
+
+/** Shows the week saved on the last visit, if it's recent. */
+function restoreWeek() {
+  try {
+    const { data, trends, rosters } = JSON.parse(localStorage.getItem(LAST)) ?? {};
+    if (!data || Date.now() - data.updated * 1000 > KEEP_MS) return;
+    Object.assign(state, { data, trends, rosters: new Map(rosters) });
+    route();
+    kept.set(weekKey(data.selected), { data, trends, rosters: state.rosters });
+  } catch { // damaged, or saved by a different version of the site
+    Object.assign(state, { data: null, trends: {}, rosters: new Map() });
+    [weeks, currentWeek, newest] = [[], null, 0];
+    try { localStorage.removeItem(LAST); } catch { /* storage is off */ }
+  }
+}
+
 /** Puts a newly pasted copy on every team already added from that league. */
 function refreshCopies(leagueId, copy) {
   const same = state.leagues.filter((l) => l.kind === "espn" && l.leagueId === leagueId);
   if (!same.length) return false;
-  for (const league of same) Object.assign(league, { copy, copiedAt: Date.now() });
+  for (const league of same) {
+    Object.assign(league, { copy, copiedAt: Date.now() });
+    for (const view of [state, ...kept.values()]) view.rosters.delete(leagueKey(league));
+  }
   saveLeagues();
   loadRosters();
   syncAlerts();
@@ -145,6 +181,7 @@ function conditions(game) {
       Math.abs(s.temp - s.feels) >= 5 && h("span", {}, `feels ${Math.round(s.feels)}°`)));
 
   const notes = [];
+  if (game.weather.unmeasured) notes.push("Airport readings are missing, so this is an estimate.");
   if (s.measured) {
     notes.push(`${s.measured < game.weather.hours.length ? "Measured so far" : "Measured"} at ${game.airport} airport.`);
   }
@@ -452,10 +489,10 @@ function waiverPanel(league, roster) {
     "Available players whose weather looks fine, highest projection first. The number on the left compares each one with your starter."));
 }
 
-async function loadWaivers(league) {
+async function loadWaivers(league, { again = false } = {}) {
   const key = leagueKey(league);
   const id = request;
-  if (state.waivers.has(key) || state.data?.selected.type !== 2) return;
+  if ((state.waivers.has(key) && !again) || state.data?.selected.type !== 2) return;
   let result;
   try {
     const { week } = state.data.selected;
@@ -463,7 +500,7 @@ async function loadWaivers(league) {
       ? await api("espn/pasted/waivers", {}, { copy: league.copy, week: String(week) })
       : await api(`${league.kind}/waivers`, { league: league.leagueId, week }) };
   } catch (error) { result = { error }; }
-  if (id !== request) return;
+  if (id !== request || (result.error && state.waivers.get(key)?.data)) return;
   state.waivers.set(key, result);
   render();
   if (result.error) state.waivers.delete(key); // opening the tab again retries
@@ -472,7 +509,7 @@ async function loadWaivers(league) {
 /** Pasted lineups don't follow changes made at ESPN, so say how old they are. */
 function copiedNote(league) {
   if (!league.copy) return null;
-  const now = state.data.current;
+  const now = currentWeek;
   const old = now.type === 2 && league.copy.scoringPeriodId < now.week;
   const { type, week } = state.data.selected;
   const copied = shortFormat.format(new Date(league.copiedAt));
@@ -494,7 +531,7 @@ function teamCard(league) {
   if (!roster || roster.loading) {
     return h("section", { class: "team" }, head, h("p", { class: "note pad" }, "Loading roster…"));
   }
-  if (roster.error) {
+  if (roster.error && !roster.data) {
     return h("section", { class: "team" }, head,
       h("p", { class: "fail pad" }, roster.error.message, " ", h("button", {
         type: "button", class: "link",
@@ -509,7 +546,10 @@ function teamCard(league) {
   const body = tab === "waivers" ? waiverPanel(league, data)
     : tab === "opponent" ? playerList(data.opponent, "Your opponent's roster is empty.")
       : playerList(data, "This roster is empty.");
-  return h("section", { class: "team" }, head, copiedNote(league), matchupSummary(data),
+  return h("section", { class: "team" }, head,
+    roster.error && h("p", { class: "fail copied" }, `Couldn't update this team, so it may be out of date. ${roster.error.message} `,
+      h("button", { type: "button", class: "link", "data-key": `${key}/retry`, onclick: () => loadRosters() }, "Try again")),
+    copiedNote(league), matchupSummary(data),
     regular && h("div", { class: "team-tabs" }, segments(tabs, tab, `Show for ${data.league}`, (choice) => {
       state.tabs.set(key, choice);
       render();
@@ -555,6 +595,16 @@ function rosterView() {
 
 // --- Rendering and loading ---------------------------------------------------
 
+/** Says so when what's shown is a while old, or couldn't be updated. */
+function ageNote() {
+  const { updated, games } = state.data;
+  const old = Date.now() / 1000 - updated > 15 * 60 && games.some((g) => g.state !== "post");
+  if (!old && !state.failed) return null;
+  const from = `Showing weather from ${shortFormat.format(date(updated))}.`;
+  return h("p", { class: `${state.failed ? "fail" : "note"} age`, role: "status" }, state.failed ? `Couldn't update. ${from} ` : `${from} Updating…`,
+    state.failed && h("button", { type: "button", class: "link", "data-key": "retry", onclick: () => loadWeek() }, "Try again"));
+}
+
 function render() {
   for (const tab of document.querySelectorAll("[data-view]")) {
     if (tab.dataset.view === state.view) tab.setAttribute("aria-current", "page");
@@ -569,18 +619,21 @@ function render() {
   } else if (!state.data) {
     main.replaceChildren(h("p", { class: "loading" }, "Loading games and forecasts…"));
   } else {
-    main.replaceChildren(...(state.view === "roster" ? rosterView() : gamesView()));
+    main.replaceChildren(...[ageNote(), ...(state.view === "roster" ? rosterView() : gamesView())].filter(Boolean));
   }
   if (focused) main.querySelector(`[data-key="${focused}"]`)?.focus();
 }
 
 let weeks = [];
 let currentWeek = null;
+let newest = 0;
 
 function renderWeeks() {
-  if (state.data) ({ weeks, current: currentWeek } = state.data);
+  // Finished weeks can come from a saved copy, so the newest answer decides which week is now.
+  if (state.data?.updated >= newest) ({ weeks, current: currentWeek, updated: newest } = state.data);
   const select = $("#week");
-  const value = state.week ? `${state.week.type}-${state.week.week}` : "";
+  const shown = state.week ?? state.data?.selected;
+  const value = shown ? weekKey(shown) : "";
   if (select.options.length !== weeks.length) {
     select.replaceChildren(...weeks.map((w) => {
       const now = w.type === currentWeek.type && w.week === currentWeek.week;
@@ -592,21 +645,35 @@ function renderWeeks() {
   $("#next").disabled = select.selectedIndex < 0 || select.selectedIndex >= weeks.length - 1;
 }
 
-async function loadWeek({ quiet = false } = {}) {
+/** Loads the chosen week, leaving it on screen meanwhile if it's been loaded before. */
+async function loadWeek() {
   const id = ++request;
-  if (!quiet) { state.data = null; state.error = null; state.trends = {}; render(); }
+  const wanted = state.week && weekKey(state.week);
+  if (wanted && (!state.data || weekKey(state.data.selected) !== wanted)) {
+    const { data = null, trends = {}, rosters } = kept.get(wanted) ?? {};
+    Object.assign(state, { data, trends, rosters: new Map(rosters) });
+    state.waivers.clear();
+  }
+  state.error = null;
+  state.failed = false;
+  render();
   try {
     const data = await api("week", state.week ?? {});
     if (id !== request) return;
+    if (state.data && weekKey(state.data.selected) !== weekKey(data.selected)) { // a new week began
+      Object.assign(state, { trends: {}, rosters: new Map() });
+      state.waivers.clear();
+    }
     state.data = data;
     state.week = data.selected;
-    state.error = null;
+    keepWeek();
   } catch (error) {
-    if (id !== request || quiet) return; // keep showing what we have
-    state.error = error.message;
+    if (id !== request) return;
+    if (state.data) state.failed = true;
+    else state.error = error.message;
   }
   render();
-  if (state.data) { loadTrends(id); loadRosters({ quiet }); }
+  if (state.data) { loadTrends(id); loadRosters(); }
 }
 
 /** Forecast changes come from a slower feed, so they fill in after the games. */
@@ -617,16 +684,18 @@ async function loadTrends(id) {
     const trends = await api("trends", state.data.selected);
     if (id !== request) return;
     state.trends = trends;
+    keepWeek();
     if (state.view === "games") render();
   } catch { /* the games are complete without them */ }
 }
 
-async function loadRosters({ quiet = false } = {}) {
+async function loadRosters() {
   if (!state.data) return;
   const id = request;
   const week = state.data.selected.type === 2 ? state.data.selected.week : null;
-  state.waivers.clear();
-  if (!quiet) for (const l of state.leagues) state.rosters.set(leagueKey(l), { loading: true });
+  for (const l of state.leagues) {
+    if (!state.rosters.get(leagueKey(l))?.data) state.rosters.set(leagueKey(l), { loading: true });
+  }
   if (state.view === "roster") render();
   await Promise.all(state.leagues.map(async (l) => {
     let result;
@@ -636,13 +705,14 @@ async function loadRosters({ quiet = false } = {}) {
         : l.copy ? await api("espn/pasted/roster", {}, { copy: l.copy, team: l.teamId, week: week && String(week) })
         : await api("espn/roster", { league: l.leagueId, team: l.teamId, week }) };
     } catch (error) {
-      if (quiet && state.rosters.get(leagueKey(l))?.data) return;
-      result = { error };
+      result = { error, data: state.rosters.get(leagueKey(l))?.data };
     }
     if (id !== request) return; // the week changed meanwhile
     state.rosters.set(leagueKey(l), result);
+    keepWeek();
     if (state.view === "roster") render();
-    if (state.tabs.get(leagueKey(l)) === "waivers") loadWaivers(l);
+    if (state.tabs.get(leagueKey(l)) === "waivers") loadWaivers(l, { again: true });
+    else state.waivers.delete(leagueKey(l)); // fetched afresh when its tab is opened
   }));
 }
 
@@ -694,7 +764,7 @@ function renderLinked() {
         onclick: () => {
           state.leagues = state.leagues.filter((x) => x !== l);
           state.rosters.delete(leagueKey(l));
-          saveLeagues(); renderLinked(); render(); syncAlerts();
+          saveLeagues(); keepWeek(); renderLinked(); render(); syncAlerts();
         },
       }, "Remove"))))
     : h("p", { class: "hint" }, "No leagues added yet."));
@@ -877,7 +947,7 @@ function showAlerts(status, signedIn) {
       text += ` Couldn't read ${list(status.problems)}.`;
       if (!status.keepEspn) text += " For a private ESPN league, paste it under Manage accounts, or sign in there and use the ESPN option below.";
     }
-    const now = state.data?.current;
+    const now = currentWeek;
     const old = state.leagues.filter((l) => l.copy && now?.type === 2 && l.copy.scoringPeriodId < now.week);
     if (old.length) text += ` ${list(old.map((l) => l.name))} still ${old.length > 1 ? "use" : "uses"} an earlier week's lineup until you paste again.`;
     if (status.lastError) text += ` The last alert wasn't delivered: ${status.lastError}.`;
@@ -956,10 +1026,11 @@ let loadedAt = Date.now();
 function refresh() {
   if (document.hidden || !state.data || Date.now() - loadedAt < REFRESH_MS) return;
   loadedAt = Date.now();
-  loadWeek({ quiet: true });
+  loadWeek();
 }
 setInterval(refresh, 30_000);
 document.addEventListener("visibilitychange", refresh);
 
+restoreWeek();
 route();
 loadWeek();

@@ -298,6 +298,39 @@ class WeatherTest(unittest.TestCase):
         with mock.patch.object(weather, "get_text", side_effect=replies), mock.patch.object(weather.time, "sleep"):
             self.assertEqual(weather._fetch_readings("q"), {})
 
+    def test_second_source_reads_like_the_first(self):
+        found = weather._parse_aviation([
+            {"icaoId": "KPHL", "metarType": "METAR", "obsTime": 100, "temp": 10, "dewp": 10, "wdir": "VRB", "wspd": 10,
+             "wgst": 20, "precip": .06, "wxString": "-RA BR"},
+            {"icaoId": "KPHL", "metarType": "METAR", "obsTime": 200, "temp": -1, "dewp": None, "wdir": 200, "wspd": 0,
+             "wgst": None, "precip": .1, "wxString": "-SN"},
+            {"icaoId": "KPHL", "metarType": "SPECI", "obsTime": 150, "temp": 9, "wspd": 5},
+            {"icaoId": "KPHL", "metarType": "METAR", "obsTime": 300, "temp": None, "wspd": 5}])["PHL"]
+        self.assertEqual(sorted(found), [100, 200])
+        rain, snow = found[100], found[200]
+        self.assertEqual((rain["temp"], round(rain["gust"]), rain["precip"], rain["snow"], rain["windFrom"]), (50, 23, .06, 0, None))
+        self.assertGreater(snow["snow"], 0)
+        text = "station,valid,tmpf,relh,drct,sknt,gust,p01i,wxcodes\nPHL,1970-01-01 00:00,50,100,M,10,20,0.06,-RA BR\n"
+        first = weather._parse_readings(text)["PHL"][0]
+        self.assertEqual({k: round(v, 6) if isinstance(v, float) else v for k, v in rain.items()},
+                         {k: round(v, 6) if isinstance(v, float) else v for k, v in first.items()})
+
+    def test_second_source_only_fills_what_is_missing(self):
+        kickoff = int(time.time()) // 3600 * 3600 - 6 * 3600
+        block = {"temp": 50}
+        asked = []
+
+        def backup(games):
+            asked.append([g[0] for g in games])
+            return {"BUF": {kickoff + 3000: block}}
+        games = [("a", 1, 2, kickoff, "PHL"), ("b", 1, 2, kickoff, "BUF"),
+                 ("old", 1, 2, kickoff - 30 * 86400, "CLT"), ("new", 1, 2, kickoff + 6 * 3600, "PIT")]
+        with mock.patch.object(weather, "_mesonet_readings", return_value={"PHL": {kickoff + 3000: {"temp": 40}}}), \
+             mock.patch.object(weather, "_aviation_readings", backup):
+            found = weather._readings(games)
+        self.assertEqual(asked, [["b"]])
+        self.assertEqual((found["PHL"][kickoff + 3000]["temp"], found["BUF"][kickoff + 3000]["temp"]), (40, 50))
+
     def test_history_only_uses_forecasts_already_made(self):
         now = int(time.time())
         kickoff = now + int(2.5 * 86400)
@@ -579,6 +612,12 @@ class ServerTest(unittest.TestCase):
                 for found, header in (({}, "no-store"), ({"g": 1}, "s-maxage=1800")):
                     with mock.patch("stormorsit.nfl.trends", return_value=found):
                         self.assertIn(header, self.call("GET", "/api/trends")[0].headers["Cache-Control"])
+                old = {"state": "post", "kickoff": time.time() - 20 * 86400, "weather": {"status": "ok"}}
+                for change, header in (({}, "s-maxage=2592000"), ({"state": "in"}, "s-maxage=60"),
+                                       ({"kickoff": time.time() - 86400}, "s-maxage=60"),
+                                       ({"weather": {"status": "ok", "unmeasured": True}}, "s-maxage=60")):
+                    with mock.patch("stormorsit.nfl.week_view", return_value={"games": [{**old, **change}, old]}):
+                        self.assertIn(header, self.call("GET", "/api/week")[0].headers["Cache-Control"])
                 broken = {"games": [{"weather": {"status": "error"}}]}
                 with mock.patch("stormorsit.nfl.week_view", return_value=broken):
                     self.assertEqual(self.call("GET", "/api/week")[0].headers["Cache-Control"], "no-store")

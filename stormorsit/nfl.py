@@ -161,6 +161,11 @@ def week_view(season_type=None, week=None):
             lead = None if game["state"] == "post" else max(0, game["kickoff"] - time.time()) / 86400
             game["impact"] = impact.assess(summary, game["roof"] in (RETRACTABLE, CANOPY), lead)
 
+        # Finished or well under way, but no airport report came through.
+        if game["airport"] and not game["called"] and blocks and not summary["measured"] and (
+                game["state"] == "post" or time.time() - game["kickoff"] > 2 * 3600):
+            game["weather"]["unmeasured"] = True
+
     games.sort(key=lambda g: (g["kickoff"], g["id"]))
     return {
         "season": year, "selected": chosen, "current": now, "weeks": weeks, "games": games,

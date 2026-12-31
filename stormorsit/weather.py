@@ -9,6 +9,7 @@ import csv
 import datetime as dt
 import io
 import json
+import math
 import threading
 import time
 import urllib.parse
@@ -290,12 +291,12 @@ def _parse_readings(text):
 _mesonet = threading.Lock()
 
 
-def _fetch_readings(query):
+def _fetch_readings(query, pauses=(2, 4)):
     """The Mesonet turns away requests made close together, so they go one at
     a time and wait a little after a refusal."""
     url = f"https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?{query}"
     with _mesonet:
-        for pause in (2, 4, None):
+        for pause in (*pauses, None):
             try:
                 return _parse_readings(get_text(url, "Airport weather"))
             except UpstreamError as error:
@@ -304,7 +305,77 @@ def _fetch_readings(query):
                 time.sleep(pause)
 
 
+# The National Weather Service's own feed of the same reports. It goes back
+# about two weeks, so it covers for the Mesonet when games are on.
+AVIATION_DAYS = 10
+
+
+def _parse_aviation(reports):
+    result = {}
+    for r in reports:
+        if r.get("metarType") != "METAR" or r.get("temp") is None or r.get("wspd") is None:
+            continue
+        temp, wind = r["temp"] * 9 / 5 + 32, r["wspd"] * 1.151
+        humidity = None
+        if r.get("dewp") is not None:
+            humidity = 100 * math.exp(17.625 * r["dewp"] / (243.04 + r["dewp"]) - 17.625 * r["temp"] / (243.04 + r["temp"]))
+        precip, codes = r.get("precip") or 0.0, r.get("wxString") or ""
+        result.setdefault(r["icaoId"][1:], {})[r["obsTime"]] = {
+            "temp": temp, "feels": feels_like(temp, wind, humidity),
+            "wind": wind, "gust": max(wind, (r.get("wgst") or 0) * 1.151),
+            "windFrom": r["wdir"] if isinstance(r.get("wdir"), (int, float)) else None,
+            "precip": precip, "snow": precip * 7 if "SN" in codes else 0.0, "chance": None,
+            "code": 95 if "TS" in codes else None, "measured": True,
+        }
+    return result
+
+
+def _aviation_readings(games):
+    """{station: {time: block}}, asking once for each kickoff hour because one
+    answer holds at most 400 reports."""
+    result, kickoffs = {}, {}
+    for game in games:
+        kickoffs.setdefault(game[3] - game[3] % HOUR, set()).add(game[4])
+
+    def ask(item):
+        start, stations = item
+        end = dt.datetime.fromtimestamp(start + (GAME_HOURS + 1) * HOUR, dt.timezone.utc)
+        query = urllib.parse.urlencode({
+            "format": "json", "ids": ",".join(f"K{s}" for s in sorted(stations)),
+            "hours": GAME_HOURS + 1, "date": end.strftime("%Y%m%d_%H%M")}, safe=",")
+        live = time.time() - start < 8 * HOUR
+        try:
+            return cache.get(("aviation", query), 5 * 60 if live else DAY, lambda: _parse_aviation(
+                get_json(f"https://aviationweather.gov/api/data/metar?{query}", "Aviation weather") or []))
+        except UpstreamError:
+            return {}
+
+    with ThreadPoolExecutor(3) as pool:
+        for found in pool.map(ask, kickoffs.items()):
+            for station, reports in found.items():
+                result.setdefault(station, {}).update(reports)
+    return result
+
+
+def _has_reading(game, readings):
+    first = game[3] - game[3] % HOUR
+    return any(first < t <= first + GAME_HOURS * HOUR for t in readings.get(game[4], {}))
+
+
 def _readings(games):
+    """Airport reports for games that have kicked off, from either source."""
+    found = _mesonet_readings(games)
+    now = time.time()
+    # The first report comes near the end of the first hour.
+    missing = [g for g in games if now - AVIATION_DAYS * DAY < g[3] < now - HOUR and not _has_reading(g, found)]
+    if missing:
+        found = {**found}
+        for station, reports in _aviation_readings(missing).items():
+            found[station] = {**reports, **found.get(station, {})}
+    return found
+
+
+def _mesonet_readings(games):
     if not games:
         return {}
     stations = sorted({g[4] for g in games})
@@ -317,12 +388,14 @@ def _readings(games):
            ("year2", end.year), ("month2", end.month), ("day2", end.day),
            ("tz", "UTC"), ("format", "onlycomma"), ("report_type", 3)])
     live = time.time() - max(g[3] for g in games) < 8 * HOUR
+    # No need to wait when the other source can answer for every game.
+    backed_up = time.time() - min(g[3] for g in games) < AVIATION_DAYS * DAY
     try:
         return cache.get(
             ("readings", tuple(stations), start, end), 10 * 60 if live else DAY,
-            lambda: _fetch_readings(query))
+            lambda: _fetch_readings(query, () if backed_up else (2, 4)))
     except UpstreamError:
-        return {}  # the forecast still stands
+        return {}
 
 
 def use_readings(blocks, readings, kickoff):

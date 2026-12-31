@@ -220,6 +220,7 @@ dialog textarea {
 }
 kbd { font: inherit; font-size: .9em; border: 1px solid var(--line); border-radius: .25rem; padding: 0 .3em; background: var(--page); }
 .copied { padding: 0 1.25rem .8rem; }
+.age { margin-bottom: 1rem; }
 details { margin-top: 1rem; }
 summary { cursor: pointer; color: var(--action); font-weight: 600; }
 #espn-login { margin-top: .75rem; display: grid; }
@@ -254,7 +255,7 @@ dialog .check label { font-weight: 400; }
   .player > :nth-child(3) { grid-area: 2 / 2; }
   .player > :nth-child(4) { grid-area: 1 / 3; text-align: right; }
   .player > :nth-child(5) { grid-column: 2 / -1; }
-  .team-head, .group, .matchup, .team-tabs, .pad { padding-inline: 1rem; }
+  .team-head, .group, .matchup, .team-tabs, .pad, .team .copied { padding-inline: 1rem; }
   .segments { width: 100%; }
   .segments button { flex: 1; padding-inline: .4rem; }
 }

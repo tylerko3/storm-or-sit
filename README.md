@@ -26,7 +26,9 @@ Use `--port` to change the port.
   are kept in an HttpOnly cookie in your browser and passed to ESPN on each
   request. The server keeps a copy only if you turn that on under Alerts.
 
-Everything is read-only. League choices are saved in the browser.
+Everything is read-only. League choices are saved in the browser, along with
+the current week's weather and rosters, so they show right away on the next visit
+while fresh ones load.
 
 ## On a phone
 
@@ -123,7 +125,9 @@ of the time. Accuracy falls with distance. The typical wind error is 2.2 mph on
 game day and 3.1 mph five days out.
 
 Once a US game starts, readings from the nearest airport replace the forecast.
-They come from the Iowa Environmental Mesonet. Forecasts reach about two weeks
+They come from the Iowa Environmental Mesonet, or from the National Weather Service's
+aviation feed when that has none. If both fail, the page says the numbers are an
+estimate. Forecasts reach about two weeks
 ahead, and forecast changes are available for the five days before kickoff.
 
 ## Hosting it on Vercel

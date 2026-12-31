@@ -8,6 +8,7 @@ import base64
 import json
 import os
 import sys
+import time
 import traceback
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -62,8 +63,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_week(self, q):
         view = nfl.week_view(number(q, "type", 1, 4), number(q, "week", 1, 25))
-        if all(g["weather"]["status"] != "error" for g in view["games"]):
-            self.share(60, 240)
+        games = view["games"]
+        if all(g["weather"]["status"] != "error" for g in games):
+            # A finished week never changes, but its weather archive takes a few days to settle.
+            settled = games and all(g["state"] == "post" and not g["weather"].get("unmeasured")
+                                    and time.time() - g["kickoff"] > 10 * 86400 for g in games)
+            self.share(30 * 86400, 0) if settled else self.share(60, 240)
         return {**view, "alerts": not ON_VERCEL}
 
     def api_trends(self, q):
